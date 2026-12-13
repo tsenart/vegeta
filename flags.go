@@ -67,8 +67,9 @@ func (l csl) String() string { return strings.Join(l, ",") }
 type rateFlag struct{ *vegeta.Rate }
 
 func (f *rateFlag) Set(v string) (err error) {
+	// "infinity" is an alias for 0, which means an unlimited rate.
 	if v == "infinity" {
-		return nil
+		v = "0"
 	}
 
 	ps := strings.SplitN(v, "/", 2)
