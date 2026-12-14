@@ -2,6 +2,7 @@ package vegeta
 
 import (
 	"bytes"
+	"context"
 	"crypto/tls"
 	"encoding/json"
 	"fmt"
@@ -422,6 +423,82 @@ func TestDNSCaching_Issue649(t *testing.T) {
 	tr := NewStaticTargeter(Target{Method: "GET", URL: "https://[2a00:1450:4005:802::200e]"})
 	atk := NewAttacker(DNSCaching(0))
 	_ = atk.hit(tr, &attack{name: "TEST", began: time.Now()})
+}
+
+// trackedConn records whether it has been closed.
+type trackedConn struct {
+	net.Conn
+	closed bool
+}
+
+func (c *trackedConn) Close() error {
+	c.closed = true
+	return c.Conn.Close()
+}
+
+// https://github.com/tsenart/vegeta/issues/758
+func TestDNSCaching_ClosesUnusedConnections(t *testing.T) {
+	t.Parallel()
+
+	ips, err := net.LookupHost("localhost")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if len(firstOfEachIPFamily(append([]string(nil), ips...))) < 2 {
+		t.Skip("localhost does not resolve to addresses of two IP families")
+	}
+
+	atk := NewAttacker()
+	tr, ok := atk.client.Transport.(*http.Transport)
+	if !ok {
+		t.Fatalf("transport: got %T, want *http.Transport", atk.client.Transport)
+	}
+
+	// Every dial succeeds so that both concurrent dials return a connection.
+	var (
+		mu    sync.Mutex
+		conns []*trackedConn
+	)
+	tr.DialContext = func(context.Context, string, string) (net.Conn, error) {
+		local, remote := net.Pipe()
+		defer remote.Close()
+
+		c := &trackedConn{Conn: local}
+		mu.Lock()
+		conns = append(conns, c)
+		mu.Unlock()
+
+		return c, nil
+	}
+
+	DNSCaching(0)(atk)
+
+	conn, err := tr.DialContext(context.Background(), "tcp", "localhost:80")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if conn == nil {
+		t.Fatal("DialContext: got nil conn")
+	}
+	defer conn.Close()
+
+	mu.Lock()
+	defer mu.Unlock()
+
+	if have, want := len(conns), 2; have != want {
+		t.Fatalf("dials: have %d, want %d", have, want)
+	}
+
+	for _, c := range conns {
+		if c == conn {
+			continue
+		}
+
+		if !c.closed {
+			t.Error("connection of the losing dial was not closed")
+		}
+	}
 }
 
 func TestFirstOfEachIPFamily(t *testing.T) {
