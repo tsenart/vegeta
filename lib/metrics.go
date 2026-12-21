@@ -152,12 +152,13 @@ type LatencyMetrics struct {
 
 // Add adds the given latency to the latency metrics.
 func (l *LatencyMetrics) Add(latency time.Duration) {
+	// Zero is a valid observation. Only treat it as unset before the first Add.
+	if latency < l.Min || (l.Min == 0 && l.estimator == nil) {
+		l.Min = latency
+	}
 	l.init()
 	if l.Total += latency; latency > l.Max {
 		l.Max = latency
-	}
-	if latency < l.Min || l.Min == 0 {
-		l.Min = latency
 	}
 	l.estimator.Add(float64(latency))
 }
