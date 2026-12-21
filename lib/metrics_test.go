@@ -85,6 +85,27 @@ func TestMetrics_Add(t *testing.T) {
 	}
 }
 
+func TestLatencyMetrics_Min(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		samples []time.Duration
+		want    time.Duration
+	}{
+		{[]time.Duration{0, 2}, 0},
+		{[]time.Duration{2, 0, 1}, 0},
+		{[]time.Duration{2, 1}, 1},
+	} {
+		var l LatencyMetrics
+		for _, d := range tc.samples {
+			l.Add(d)
+		}
+		if l.Min != tc.want {
+			t.Errorf("samples %v: min = %v, want %v", tc.samples, l.Min, tc.want)
+		}
+	}
+}
+
 func equateApproxDuration(margin time.Duration) cmp.Option {
 	if margin < 0 {
 		panic("margin must be a non-negative number")
