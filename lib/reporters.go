@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"slices"
 	"sort"
 	"strings"
 	"text/tabwriter"
@@ -102,7 +103,9 @@ func NewTextReporter(m *Metrics) Reporter {
 			return err
 		}
 
-		for _, e := range m.Errors {
+		errors := slices.Clone(m.Errors)
+		sort.Strings(errors)
+		for _, e := range errors {
 			if _, err = fmt.Fprintln(tw, e); err != nil {
 				return err
 			}
