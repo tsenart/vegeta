@@ -240,10 +240,18 @@ Specifies the targets format to decode.
 
 ##### `json` format
 
-The JSON format makes integration with programs that produce targets dynamically easier.
-Each target is one JSON object in its own line. The method and url fields are required.
-If present, the body field must be base64 encoded. The generated [JSON Schema](lib/target.schema.json)
-defines the format in detail.
+The `json` format uses JSON Lines. Write one JSON object per line without a
+surrounding array. End every line with a newline, including the last one.
+Vegeta can read each target as another program writes it.
+
+The `method` and `url` fields are required. If you include a `body`, encode it
+in base64. The generated [JSON Schema](lib/target.schema.json) defines the
+format in detail.
+
+```json
+{"method":"GET","url":"http://127.0.0.1:8080/health"}
+{"method":"GET","url":"http://127.0.0.1:8080/status"}
+```
 
 ```bash
 jq -ncM '{method: "GET", url: "http://goku", body: "Punch!" | @base64, header: {"Content-Type": ["text/plain"]}}' |
