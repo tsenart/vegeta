@@ -1,3 +1,6 @@
+Unreleased
+  Add gRPC load testing support: grpc:// and grpcs:// target schemes (unary calls)
+
 2018-05-18: v7.0.0
   Include response body in hit results (#279)
   Added support for h2c requests (HTTP/2 without TLS) (#261)

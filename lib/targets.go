@@ -302,16 +302,30 @@ func NewHTTPTargeter(src io.Reader, body []byte, hdr http.Header) Targeter {
 		if len(tokens) < 2 {
 			return fmt.Errorf("bad target: %s", line)
 		}
-		if !startsWithHTTPMethod(line) {
+		switch {
+		case startsWithHTTPMethod(line):
+			tgt.Method = tokens[0]
+			if _, err = url.ParseRequestURI(tokens[1]); err != nil {
+				return fmt.Errorf("bad URL: %s, %w", tokens[1], err)
+			}
+			tgt.URL = tokens[1]
+		case isGRPCURL(tokens[1]):
+			if !grpcMethodChecker.MatchString(tokens[0]) {
+				return fmt.Errorf("bad method: %s", tokens[0])
+			}
+			tgt.Method = tokens[0]
+			u, parseErr := url.Parse(tokens[1])
+			if parseErr != nil {
+				return fmt.Errorf("bad URL: %s, %w", tokens[1], parseErr)
+			} else if u.Host == "" || u.Hostname() == "" {
+				return fmt.Errorf("bad URL: %s, %w", tokens[1], errors.New("missing host"))
+			}
+			tgt.URL = tokens[1]
+		default:
 			return fmt.Errorf("bad method: %s", tokens[0])
 		}
-		tgt.Method = tokens[0]
-		if _, err = url.ParseRequestURI(tokens[1]); err != nil {
-			return fmt.Errorf("bad URL: %s, %w", tokens[1], err)
-		}
-		tgt.URL = tokens[1]
 		line = strings.TrimSpace(sc.Peek())
-		if line == "" || startsWithHTTPMethod(line) {
+		if line == "" || startsWithTarget(line) {
 			return nil
 		}
 		for sc.Scan() {
@@ -344,12 +358,34 @@ func NewHTTPTargeter(src io.Reader, body []byte, hdr http.Header) Targeter {
 	}
 }
 
-var httpMethodChecker = regexp.MustCompile(`^[A-Z]+\s`)
+var (
+	httpMethodChecker = regexp.MustCompile(`^[A-Z]+\s`)
+	grpcMethodChecker = regexp.MustCompile(`^[A-Za-z0-9_]+(\.[A-Za-z0-9_]+)*\/[A-Za-z0-9_]+$`)
+)
 
 // A line starts with an http method when the first word is uppercase ascii
 // followed by a space.
 func startsWithHTTPMethod(t string) bool {
 	return httpMethodChecker.MatchString(t)
+}
+
+// isGRPCURL reports whether rawurl has a grpc or grpcs scheme.
+func isGRPCURL(rawurl string) bool {
+	u, err := url.Parse(strings.TrimSpace(rawurl))
+	if err != nil {
+		return false
+	}
+	return u.Scheme == "grpc" || u.Scheme == "grpcs"
+}
+
+// A line starts with a target when it starts with an HTTP method or a
+// package.Service/Method followed by a grpc/grpcs URL.
+func startsWithTarget(t string) bool {
+	if startsWithHTTPMethod(t) {
+		return true
+	}
+	tokens := strings.SplitN(t, " ", 2)
+	return len(tokens) == 2 && grpcMethodChecker.MatchString(tokens[0]) && isGRPCURL(tokens[1])
 }
 
 // Wrap a Scanner so we can cheat and look at the next value and react accordingly,

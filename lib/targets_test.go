@@ -438,6 +438,146 @@ func TestNewHTTPTargeter(t *testing.T) {
 	}
 }
 
+func TestNewHTTPTargeter_GRPC(t *testing.T) {
+	t.Parallel()
+
+	bodyPath := t.TempDir() + "/request.bin"
+	if err := os.WriteFile(bodyPath, []byte("protobytes"), 0600); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, tc := range []struct {
+		name string
+		src  string
+		want []Target
+	}{
+		{
+			name: "plaintext",
+			src:  "test.Echo/Echo grpc://localhost:50051",
+			want: []Target{{
+				Method: "test.Echo/Echo",
+				URL:    "grpc://localhost:50051",
+				Header: http.Header{},
+			}},
+		},
+		{
+			name: "metadata",
+			src: `
+				test.Echo/Echo grpc://localhost:50051
+				grpc-timeout: 5s`,
+			want: []Target{{
+				Method: "test.Echo/Echo",
+				URL:    "grpc://localhost:50051",
+				Header: http.Header{"grpc-timeout": []string{"5s"}},
+			}},
+		},
+		{
+			name: "tls",
+			src:  "test.Echo/Echo grpcs://localhost:50051",
+			want: []Target{{
+				Method: "test.Echo/Echo",
+				URL:    "grpcs://localhost:50051",
+				Header: http.Header{},
+			}},
+		},
+		{
+			name: "method without package",
+			src:  "Greeter/SayHello grpc://localhost:50051",
+			want: []Target{{
+				Method: "Greeter/SayHello",
+				URL:    "grpc://localhost:50051",
+				Header: http.Header{},
+			}},
+		},
+		{
+			name: "mixed targets",
+			src: `
+				GET http://:6060/
+				X-Header: 1
+
+				test.Echo/Echo grpc://localhost:50051
+				grpc-timeout: 5s
+
+				HEAD http://:6061/
+				test.Echo/Echo grpcs://localhost:50052`,
+			want: []Target{
+				{
+					Method: "GET",
+					URL:    "http://:6060/",
+					Header: http.Header{"X-Header": []string{"1"}},
+				},
+				{
+					Method: "test.Echo/Echo",
+					URL:    "grpc://localhost:50051",
+					Header: http.Header{"grpc-timeout": []string{"5s"}},
+				},
+				{
+					Method: "HEAD",
+					URL:    "http://:6061/",
+					Header: http.Header{},
+				},
+				{
+					Method: "test.Echo/Echo",
+					URL:    "grpcs://localhost:50052",
+					Header: http.Header{},
+				},
+			},
+		},
+		{
+			name: "body file",
+			src: `test.Echo/Echo grpc://localhost:50051
+@` + bodyPath,
+			want: []Target{{
+				Method: "test.Echo/Echo",
+				URL:    "grpc://localhost:50051",
+				Body:   []byte("protobytes"),
+				Header: http.Header{},
+			}},
+		},
+	} {
+		tc := tc
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			got, err := ReadAllTargets(NewHTTPTargeter(strings.NewReader(strings.TrimSpace(tc.src)), nil, nil))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !reflect.DeepEqual(got, tc.want) {
+				t.Fatalf("want: %#v, got: %#v", tc.want, got)
+			}
+		})
+	}
+}
+
+func TestNewHTTPTargeter_GRPCErrors(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		name string
+		src  string
+		want string
+	}{
+		{"bad method", "badmethod grpc://localhost:50051", "bad method"},
+		{"bad method without slash", "test.Echo grpc://localhost:50051", "bad method"},
+		{"bad method with extra slash", "test.Echo/Echo/Extra grpc://localhost:50051", "bad method"},
+		{"missing host", "test.Echo/Echo grpc://", "bad URL"},
+		{"missing hostname", "test.Echo/Echo grpc://:50051", "bad URL"},
+		{"http method with malformed URL", "GET grpc://[::1", "bad URL"},
+	} {
+		tc := tc
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			var tgt Target
+			err := NewHTTPTargeter(strings.NewReader(tc.src), nil, nil)(&tgt)
+			if err == nil || !strings.HasPrefix(err.Error(), tc.want) {
+				t.Fatalf("got: %v, want prefix: %s", err, tc.want)
+			}
+		})
+	}
+}
+
 func TestNewHTTPTargeter_BodyScannerError(t *testing.T) {
 	path := t.TempDir() + "/body"
 	if err := os.WriteFile(path, []byte("payload"), 0600); err != nil {

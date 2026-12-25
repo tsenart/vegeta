@@ -3,6 +3,7 @@ package vegeta
 import (
 	"context"
 	"crypto/tls"
+	"errors"
 	"fmt"
 	"io"
 	"math"
@@ -16,6 +17,7 @@ import (
 
 	"github.com/rs/dnscache"
 	"golang.org/x/net/http2"
+	"google.golang.org/grpc"
 )
 
 // Attacker is an attack executor which wraps an http.Client
@@ -32,6 +34,10 @@ type Attacker struct {
 	seq        uint64
 	began      time.Time
 	chunked    bool
+	tlsCfg     *tls.Config
+	grpcMu     sync.Mutex
+	grpcConns  map[string]*grpc.ClientConn
+	stopped    bool
 }
 
 const (
@@ -74,6 +80,8 @@ func NewAttacker(opts ...func(*Attacker)) *Attacker {
 		workers:    DefaultWorkers,
 		maxWorkers: DefaultMaxWorkers,
 		maxBody:    DefaultMaxBody,
+		tlsCfg:     DefaultTLSConfig,
+		grpcConns:  make(map[string]*grpc.ClientConn),
 	}
 
 	a.dialer = &net.Dialer{
@@ -200,6 +208,7 @@ func TLSConfig(c *tls.Config) func(*Attacker) {
 	return func(a *Attacker) {
 		tr := a.client.Transport.(*http.Transport)
 		tr.TLSClientConfig = c
+		a.tlsCfg = c
 	}
 }
 
@@ -521,7 +530,18 @@ func (a *Attacker) Stop() bool {
 	case <-a.stopch:
 		return false
 	default:
-		a.stopOnce.Do(func() { close(a.stopch) })
+		a.stopOnce.Do(func() {
+			close(a.stopch)
+			a.grpcMu.Lock()
+			a.stopped = true
+			if a.grpcConns != nil {
+				for _, conn := range a.grpcConns {
+					conn.Close()
+				}
+				a.grpcConns = nil
+			}
+			a.grpcMu.Unlock()
+		})
 		return true
 	}
 }
@@ -571,13 +591,23 @@ func (a *Attacker) hit(tr Targeter, atk *attack) *Result {
 	res.Method = tgt.Method
 	res.URL = tgt.URL
 
-	req, err := tgt.Request()
-	if err != nil {
-		return &res
+	if isGRPCURL(tgt.URL) {
+		err = a.hitGRPC(&res, &tgt)
+	} else {
+		err = a.hitHTTP(&res, &tgt)
 	}
 
-	if atk.name != "" {
-		req.Header.Set("X-Vegeta-Attack", atk.name)
+	return &res
+}
+
+func (a *Attacker) hitHTTP(res *Result, tgt *Target) error {
+	req, err := tgt.Request()
+	if err != nil {
+		return err
+	}
+
+	if res.Attack != "" {
+		req.Header.Set("X-Vegeta-Attack", res.Attack)
 	}
 
 	req.Header.Set("X-Vegeta-Seq", strconv.FormatUint(res.Seq, 10))
@@ -588,7 +618,7 @@ func (a *Attacker) hit(tr Targeter, atk *attack) *Result {
 
 	r, err := a.client.Do(req)
 	if err != nil {
-		return &res
+		return err
 	}
 	defer r.Body.Close()
 
@@ -598,9 +628,9 @@ func (a *Attacker) hit(tr Targeter, atk *attack) *Result {
 	}
 
 	if res.Body, err = io.ReadAll(body); err != nil {
-		return &res
+		return err
 	} else if _, err = io.Copy(io.Discard, r.Body); err != nil {
-		return &res
+		return err
 	}
 
 	res.BytesIn = uint64(len(res.Body))
@@ -609,11 +639,11 @@ func (a *Attacker) hit(tr Targeter, atk *attack) *Result {
 		res.BytesOut = uint64(req.ContentLength)
 	}
 
-	if res.Code = uint16(r.StatusCode); res.Code < 200 || res.Code >= 400 {
-		res.Error = r.Status
-	}
-
 	res.Headers = r.Header
 
-	return &res
+	if res.Code = uint16(r.StatusCode); res.Code < 200 || res.Code >= 400 {
+		return errors.New(r.Status)
+	}
+
+	return nil
 }
