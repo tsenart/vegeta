@@ -310,6 +310,30 @@ GET http://goku:9090/path/to/dragon?item=ball
 X-Account-ID: 99
 ```
 
+##### gRPC targets
+
+gRPC targets use the `grpc://host[:port]` scheme for plaintext (h2c) connections
+or `grpcs://host[:port]` for TLS connections. The `method` must be the full gRPC
+method name in the form `package.Service/Method`. The `body` is the raw
+serialized protobuf message bytes (base64 encoded in the JSON format), and
+`header` carries gRPC metadata. `grpc-timeout` is supported. Only unary calls
+are supported.
+
+The protobuf message bytes can be produced with tools such as `protoc` or
+`grpcurl` and placed in the request body.
+
+Plain-text format:
+
+```
+routeguide.RouteGuide/GetFeature grpc://localhost:50051
+```
+
+JSON format:
+
+```
+{"method": "routeguide.RouteGuide/GetFeature", "url": "grpc://localhost:50051", "body": "<base64-protobytes>", "header": {"authorization": ["Bearer token"]}}
+```
+
 #### `-h2c`
 
 Specifies that HTTP2 requests are to be sent over TCP without TLS encryption.
