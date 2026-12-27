@@ -46,7 +46,12 @@ func (h *Histogram) MarshalJSON() ([]byte, error) {
 		if i > 0 {
 			buf.WriteString(", ")
 		}
-		if _, err := fmt.Fprintf(&buf, "\"%d\": %d", h.Buckets[i], h.Counts[i]); err != nil {
+		// Counts is initialized lazily on the first observation.
+		var count uint64
+		if i < len(h.Counts) {
+			count = h.Counts[i]
+		}
+		if _, err := fmt.Fprintf(&buf, "\"%d\": %d", h.Buckets[i], count); err != nil {
 			return nil, err
 		}
 	}

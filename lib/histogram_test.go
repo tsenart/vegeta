@@ -1,10 +1,24 @@
 package vegeta
 
 import (
+	"bytes"
 	"reflect"
 	"testing"
 	"time"
 )
+
+func TestJSONReporter_EmptyHistogram(t *testing.T) {
+	t.Parallel()
+	m := &Metrics{Histogram: &Histogram{Buckets: Buckets{0, time.Millisecond}}}
+	m.Close()
+	var out bytes.Buffer
+	if err := NewJSONReporter(m)(&out); err != nil {
+		t.Fatal(err)
+	}
+	if want := []byte(`"buckets":{"0":0,"1000000":0}`); !bytes.Contains(out.Bytes(), want) {
+		t.Errorf("JSON reporter output %s does not contain %s", out.Bytes(), want)
+	}
+}
 
 func TestHistogram_Add(t *testing.T) {
 	t.Parallel()
