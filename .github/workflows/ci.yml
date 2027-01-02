@@ -24,7 +24,8 @@ jobs:
       - name: Set up Go
         uses: actions/setup-go@v5
         with:
-          go-version: "1.22"
+          go-version: "1.27"
+          check-latest: true
 
       - name: Format Check
         run: |
@@ -67,7 +68,8 @@ jobs:
       - name: Set up Go
         uses: actions/setup-go@v5
         with:
-          go-version: "1.22"
+          go-version: "1.27"
+          check-latest: true
 
       - name: Set up GOOS and GOARCH
         id: setup_env

@@ -1,14 +1,16 @@
 package prom
 
 import (
+	"bufio"
+	"bytes"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/prometheus/client_golang/prometheus"
-	"github.com/prometheus/prometheus/model/textparse"
 	vegeta "github.com/tsenart/vegeta/v12/lib"
 )
 
@@ -53,11 +55,6 @@ func TestMetrics_Observe(t *testing.T) {
 		t.Errorf("error reading response body: err=%v", err)
 	}
 
-	p, err := textparse.New(data, resp.Header.Get("Content-Type"), true, nil)
-	if err != nil {
-		t.Fatalf("error creating prometheus metrics parser. err=%v", err)
-	}
-
 	want := map[string]struct{}{
 		"request_seconds":    struct{}{},
 		"request_bytes_in":   struct{}{},
@@ -67,21 +64,14 @@ func TestMetrics_Observe(t *testing.T) {
 
 	t.Log(string(data))
 
-	for len(want) > 0 {
-		_, err := p.Next()
-		if err != nil {
-			if err == io.EOF {
-				break
-			}
-			t.Fatalf("error parsing prometheus metrics. err=%v", err)
+	sc := bufio.NewScanner(bytes.NewReader(data))
+	for len(want) > 0 && sc.Scan() {
+		if f := strings.Fields(sc.Text()); len(f) >= 3 && f[0] == "#" && f[1] == "HELP" {
+			delete(want, f[2])
 		}
-
-		name, _ := p.Help()
-		nameStr := string(name)
-
-		if _, ok := want[nameStr]; ok {
-			delete(want, nameStr)
-		}
+	}
+	if err := sc.Err(); err != nil {
+		t.Fatalf("error parsing prometheus metrics. err=%v", err)
 	}
 
 	if len(want) > 0 {
